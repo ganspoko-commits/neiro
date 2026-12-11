@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NeuroCore</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#1b1f24;--muted:#667085;--line:#e2e5ea;--accent:#3b6df0;--err:#c62828;--ok:#1b7f3b}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1216;--card:#181c22;--text:#e8eaee;--muted:#98a2b3;--line:#2a3039;--accent:#6b93ff;--err:#ff7b72;--ok:#5fd38a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+header b{font-size:18px}
+.muted,small{color:var(--muted)}
+.layout{display:grid;gap:12px;padding:12px;max-width:1200px;margin:0 auto}
+@media(min-width:900px){.layout{grid-template-columns:260px 1fr;align-items:start}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.card h3{margin:0 0 10px;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.fld{display:flex;flex-direction:column;gap:4px;font-size:14px}
+.fld.chk{flex-direction:row;align-items:center;gap:10px;min-height:44px}
+input[type=text],input[type=number],input[type=email],input[type=password],select,textarea{width:100%;min-height:44px;padding:8px 10px;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px}
+input[type=checkbox]{width:22px;height:22px}
+textarea{min-height:140px;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+button{min-height:44px;padding:8px 14px;font:inherit;color:#fff;background:var(--accent);border:0;border-radius:8px;cursor:pointer}
+button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+button.danger{background:transparent;color:var(--err);border:1px solid var(--err)}
+button.icon{min-width:44px;padding:8px}
+button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>select{flex:1;min-width:160px}
+.layer{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px}
+.layerhead{display:flex;gap:6px;align-items:center;justify-content:space-between;margin-bottom:8px}
+.cfgbtn{display:block;width:100%;text-align:left;margin-bottom:6px;background:transparent;color:var(--text);border:1px solid var(--line)}
+.cfgbtn.active{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.err{color:var(--err)}.ok{color:var(--ok)}
+ul{margin:6px 0 0;padding-left:20px}
+.auth{max-width:380px;margin:12vh auto 0;display:flex;flex-direction:column;gap:10px}
+.auth h1{margin:0}
+details{margin-top:10px}
+.chart svg{width:100%;height:auto;margin-top:8px}
+.chart .l1,.chart .l2{fill:none;stroke-width:2.5}
+.chart .l1{stroke:var(--accent)}
+.chart .l2{stroke:#f59e0b}
+.chart .t{fill:var(--muted);font-size:11px}
+.slider input[type=range]{width:100%;min-height:36px;accent-color:var(--accent)}
+.cap{justify-content:space-between}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.tabs button{flex:1}
+.hint{color:var(--muted);font-size:14px;margin:6px 0 0}
+</style>
+</head>
+<body>
+<noscript>Для работы панели нужен JavaScript.</noscript>
+<div id="app"></div>
+<div id="fatal" style="display:none;margin:12px;padding:12px;border:2px solid #c62828;border-radius:8px;color:#c62828;background:#fff;font:14px/1.4 system-ui,sans-serif"></div>
+<script>
+function showFatal(m){var f=document.getElementById('fatal');f.style.display='block';f.textContent='Ошибка страницы: '+m;}
+window.addEventListener('error',function(e){showFatal((e.message||'неизвестная')+(e.lineno?' (строка '+e.lineno+')':''));});
+window.addEventListener('unhandledrejection',function(e){showFatal(String((e.reason&&e.reason.message)||e.reason));});
+</script>
+<script>
+const VERSION='v5.1';
+const SUPA_URL='https://dtfhgwennkzmoxpqsnjl.supabase.co', KEY='sb_publishable_CPIeJ7C5HWQJGc1xrAUlJw_LZ8sRah9';
+
+// ===== LOGIC:BEGIN (чистые функции; проверяются тестами) =====
+function isInt(v){return typeof v==='number'&&Number.isInteger(v);}
+function isNum(v){return typeof v==='number'&&isFinite(v);}
+function titleOf(m){return (m.manifest&&m.manifest.title)||m.name;}
+function cmpVer(a,b){
+  const x=String(a).split('.').map(Number),y=String(b).split('.').map(Number);
+  for(let i=0;i<Math.max(x.length,y.length);i++){const d=(x[i]||0)-(y[i]||0);if(d)return d;}
+  return 0;
+}
+function latestModules(rows){
+  const o={};
+  for(const r of rows||[]){if(!o[r.name]||cmpVer(r.version,o[r.name].version)>0)o[r.name]=r;}
+  return o;
+}
+function defaultsFor(manifest){
+  const o={};
+  for(const [k,s] of Object.entries(manifest.params||{})){
+    if('default' in s)o[k]=s.default;
+    else if(s.type==='int'||s.type==='float')o[k]=('min' in s)?s.min:0;
+    else if(s.type==='bool')o[k]=false;
+    else if(s.type==='enum')o[k]=s.options[0];
+    else o[k]='';
+  }
+  return o;
+}
+function checkParam(spec,v,label){
+  const t=spec.type;
+  const ok=t==='int'?isInt(v):t==='float'?isNum(v):t==='bool'?typeof v==='boolean':typeof v==='string';
+  if(!ok)return `${label}: ожидается ${{int:'целое число',float:'число',bool:'да/нет',str:'текст',enum:'значение из списка'}[t]||t}`;
+  if(t==='enum'&&!spec.options.includes(v))return `${label}: допустимо ${spec.options.join(', ')}`;
+  if(t==='int'||t==='float'){
+    if('min' in spec&&v<spec.min)return `${label}: минимум ${spec.min}`;
+    if('max' in spec&&v>spec.max)return `${label}: максимум ${spec.max}`;
+  }
+  return null;
+}
+function checkParams(manifest,params,where){
+  const E=[],specs=manifest.params||{},out={};
+  params=params||{};
+  for(const k of Object.keys(params))if(!(k in specs))E.push(`${where}: неизвестный параметр «${k}»`);
+  for(const [k,spec] of Object.entries(specs)){
+    const v=(k in params)?params[k]:spec.default;
+    if(v===undefined){E.push(`${where}: обязателен параметр «${spec.title||k}»`);continue;}
+    const e=checkParam(spec,v,`${where} → ${spec.title||k}`);
+    if(e){E.push(e);continue;}
+    out[k]=v;
+  }
+  if(!E.length)for(const r of manifest.rules||[]){
+    if(r.type==='divisible'&&out[r.a]%out[r.b]!==0)E.push(`${where}: ${r.message||(r.a+' должен делиться на '+r.b)}`);
+  }
+  return E;
+}
+function intIn(E,label,v,lo,hi){if(!isInt(v)||v<lo||v>hi)E.push(`${label}: целое число ${lo}…${hi}`);}
+function defaultLoss(type){return type==='tokens'?'cross_entropy':'mse';}
+function validateConfig(cfg,mods){
+  const E=[];
+  if(!/^[A-Za-z0-9_-]{1,60}$/.test(cfg.name||''))E.push('Имя: латиница, цифры, - и _ (до 60 символов)');
+  const inp=cfg.input||{};
+  if(inp.type==='tokens'){intIn(E,'Размер словаря',inp.vocab_size,1,1e7);intIn(E,'Длина последовательности',inp.max_len,1,1e6);}
+  else if(inp.type==='table')intIn(E,'Число признаков',inp.features,1,1e5);
+  else E.push('Тип входа: tokens или table');
+  const layers=cfg.layers||[];
+  if(!layers.length)E.push('Добавь хотя бы один слой');
+  layers.forEach((l,i)=>{
+    const m=mods[l.module],where=`Слой ${i+1}`;
+    if(!m){E.push(`${where}: модуль «${l.module}» не найден`);return;}
+    if(m.kind!=='layer'){E.push(`${where}: «${l.module}» не слой`);return;}
+    E.push(...checkParams(m.manifest,l.params,`${where} «${titleOf(m)}»`));
+  });
+  const t=cfg.training||{},om=t.optimizer&&mods[t.optimizer.module];
+  if(!om||om.kind!=='optimizer')E.push('Оптимизатор не выбран');
+  else E.push(...checkParams(om.manifest,t.optimizer.params,`Оптимизатор «${titleOf(om)}»`));
+  intIn(E,'Размер батча',t.batch_size,1,1e6);
+  intIn(E,'Число эпох',t.epochs,1,1e6);
+  const loss=t.loss===undefined?defaultLoss(inp.type):t.loss;
+  if(!['cross_entropy','mse'].includes(loss))E.push('Функция потерь: cross_entropy или mse');
+  const clip=t.grad_clip===undefined?1:t.grad_clip,seed=t.seed===undefined?0:t.seed;
+  if(!isNum(clip)||clip<0)E.push('Обрезка градиента: число ≥ 0 (0 = выключено)');
+  if(!isInt(seed))E.push('Seed: целое число');
+  const d=cfg.data;
+  if(d){
+    if(d.type!=='text'&&d.type!=='csv')E.push('Данные: тип text или csv');
+    if(typeof d.path!=='string'||!d.path.trim()||d.path.includes('..')||d.path.startsWith('/')||d.path.includes('\\'))
+      E.push('Данные: путь внутри проекта, например data/my.txt');
+    if(!isNum(d.val_split)||d.val_split<0||d.val_split>0.9)E.push('Доля проверочных данных: число 0…0.9');
+    if(d.type==='text'&&d.stride!=null)intIn(E,'Шаг окна',d.stride,1,1e6);
+    const last=layers[layers.length-1],units=last&&last.module==='linear'?last.params.units:null;
+    if(d.type==='text'){
+      if(inp.type!=='tokens')E.push('Для текста вход должен быть «Текст (токены)»');
+      else if(isInt(inp.vocab_size)&&inp.vocab_size<256)E.push('Для текста словарь должен быть не меньше 256');
+      if(loss!=='cross_entropy')E.push('Для текста нужна функция потерь cross_entropy');
+      if(isInt(units)&&units<256)E.push('Для текста последний слой «Полносвязный» должен иметь ≥ 256 нейронов');
+    }
+    if(d.type==='csv'){
+      if(inp.type!=='table')E.push('Для CSV вход должен быть «Таблица»');
+      if(loss==='mse'&&isInt(units)&&units!==1)E.push('Для mse последний слой должен иметь 1 нейрон');
+    }
+  }
+  return E;
+}
+function chartSVG(hist){
+  const W=600,H=180,P=28,pts=k=>hist.map((r,i)=>[i,r[k]]).filter(p=>isNum(p[1]));
+  const a=pts('loss'),b=pts('val_loss'),all=a.concat(b);
+  if(!all.length)return '';
+  const ys=all.map(p=>p[1]),lo=Math.min(...ys),hi=Math.max(...ys),n=Math.max(hist.length-1,1);
+  const X=i=>P+(W-2*P)*i/n,Y=v=>H-P-(H-2*P)*(hi===lo?0.5:(v-lo)/(hi-lo));
+  const line=(p,c)=>p.length?`<polyline class="${c}" points="${p.map(q=>X(q[0]).toFixed(1)+','+Y(q[1]).toFixed(1)).join(' ')}"/>`:'';
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="График loss">${line(a,'l1')}${line(b,'l2')}<text x="4" y="${P}" class="t">${hi.toFixed(3)}</text><text x="4" y="${H-P}" class="t">${lo.toFixed(3)}</text><text x="${W-4}" y="${H-6}" class="t" text-anchor="end">эпох: ${hist.length}</text></svg>`;
+}
+// ----- упрощённый режим: ползунки -> параметры -----
+const SIZE_LEVELS=[{dim:32,layers:1,heads:2,hidden:8,name:'Крошечная'},{dim:64,layers:2,heads:4,hidden:16,name:'Маленькая'},{dim:96,layers:3,heads:4,hidden:32,name:'Средняя'},{dim:128,layers:4,heads:8,hidden:64,name:'Большая'},{dim:192,layers:6,heads:8,hidden:128,name:'Огромная'}];
+const SIZE_HINTS=['Учится быстро, но запоминает мало','Хороший старт для проверки идеи','Баланс скорости и качества','Умнее, но заметно дольше учится','Самая умная из доступных: нужно много данных и времени'];
+const EPOCH_LEVELS=[3,5,10,20,40,80];
+const EPOCH_HINTS=['Быстрая проба: модель может недоучиться','Короткое обучение','Обычный вариант','Дольше: выучит лучше','Долго: выучит глубоко, но может начать зубрить','Очень долго: следи, чтобы ошибка на проверке не росла'];
+const LR_LEVELS=[0.0003,0.001,0.003,0.01,0.03];
+const LR_NAMES=['Очень осторожно','Осторожно','Обычно','Быстро','Очень быстро'];
+const LR_HINTS=['Учится медленно, зато стабильно','Надёжный выбор для больших моделей','Хороший выбор для маленьких моделей','Быстрее, но может сорваться','Рискованно: ошибка может «взорваться»'];
+const CTX_LEVELS=[32,64,128,256];
+const CTX_HINTS=['Помнит только последние слова','Помнит короткую фразу','Помнит абзац','Помнит большой фрагмент, но учится дольше'];
+const DROP_LEVELS=[0,0.05,0.1,0.2,0.3];
+const DROP_NAMES=['Выключена','Чуть-чуть','Умеренно','Сильно','Очень сильно'];
+const DROP_HINTS=['Модель может заучить примеры наизусть','Лёгкая защита','Хороший баланс','Помогает, если данных мало','Для совсем маленьких наборов данных; учится дольше'];
+function nearest(levels,v){let b=0;levels.forEach((x,i)=>{if(Math.abs(x-v)<Math.abs(levels[b]-v))b=i;});return b;}
+function hasAtt(cfg){return (cfg.layers||[]).some(l=>l.module==='attention_block');}
+function hiddenLinears(cfg){const L=cfg.layers||[];return L.filter((l,i)=>l.module==='linear'&&i<L.length-1);}
+function sizeLevel(cfg){
+  const att=(cfg.layers||[]).find(l=>l.module==='attention_block');
+  if(att)return nearest(SIZE_LEVELS.map(s=>s.dim),att.params.dim);
+  const hl=hiddenLinears(cfg)[0];
+  return hl?nearest(SIZE_LEVELS.map(s=>s.hidden),hl.params.units):1;
+}
+function applySize(cfg,i){
+  const s=SIZE_LEVELS[i],att=hasAtt(cfg);
+  for(const l of cfg.layers||[]){
+    if(l.module==='embedding')l.params.dim=s.dim;
+    if(l.module==='attention_block'){l.params.dim=s.dim;l.params.layers=s.layers;l.params.heads=s.heads;}
+  }
+  if(!att)for(const l of hiddenLinears(cfg))l.params.units=s.hidden;
+}
+function applyLR(cfg,i){const p=cfg.training.optimizer.params;if('lr' in p)p.lr=LR_LEVELS[i];}
+function applyCtx(cfg,i){if(cfg.input.type==='tokens')cfg.input.max_len=CTX_LEVELS[i];}
+function dropLayers(cfg){return (cfg.layers||[]).filter(l=>l.params&&'dropout' in l.params);}
+function hasDropout(cfg){return dropLayers(cfg).length>0;}
+function dropLevel(cfg){const d=dropLayers(cfg);return d.length?nearest(DROP_LEVELS,d[0].params.dropout):0;}
+function applyDrop(cfg,i){for(const l of dropLayers(cfg))l.params.dropout=DROP_LEVELS[i];}
+function fmtCount(n){return n<1000?String(n):n<1e6?(n/1000).toFixed(1)+' тыс.':(n/1e6).toFixed(2)+' млн';}
+function sizeNote(n){
+  if(n==null)return '';
+  if(n<50000)return 'Совсем маленькая: учится быстро, поймёт только простые закономерности.';
+  if(n<500000)return 'Маленькая: подходит, чтобы проверить идею.';
+  if(n<5000000)return 'Средняя: на планшете эпоха займёт заметное время.';
+  return 'Большая: на планшете будет очень медленно, лучше обучать в облаке.';
+}
+// оценка числа параметров для встроенных слоёв (для остальных возвращает null)
+function estimateParams(cfg){
+  const inp=cfg.input||{};
+  let shape=inp.type==='tokens'?[inp.max_len]:[inp.features],total=0;
+  for(const l of cfg.layers||[]){
+    const p=l.params||{};
+    if(l.module==='embedding'){if(inp.type!=='tokens')return null;total+=(inp.vocab_size+inp.max_len)*p.dim;shape=[inp.max_len,p.dim];}
+    else if(l.module==='attention_block'){
+      if(shape.length!==2||shape[1]!==p.dim)return null;
+      const d=p.dim,f=d*p.ff_mult;total+=p.layers*(4*d*d+5*d+2*d*f+f);
+    }
+    else if(l.module==='layernorm')total+=2*shape[shape.length-1];
+    else if(l.module==='linear'){const n=shape[shape.length-1];total+=n*p.units+(p.bias===false?0:p.units);shape=[...shape.slice(0,-1),p.units];}
+    else return null;
+  }
+  return Number.isFinite(total)?total:null;
+}
+// ===== LOGIC:END =====
+
+const LS='nc_session';
+const S={session:null,mods:{},configs:[],cur:null,note:'',err:'',busy:false,errs:[],runs:[],runIdx:0,tab:'simple',form:{email:'',pass:''}};
+
+function h(tag,props,...kids){
+  const el=document.createElement(tag);
+  let value;
+  for(const [k,v] of Object.entries(props||{})){
+    if(k==='class')el.className=v;
+    else if(k==='value')value=v;
+    else if(k==='checked')el.checked=!!v;
+    else if(k.startsWith('on'))el.addEventListener(k.slice(2),v);
+    else if(v==null||v===false)continue;
+    else el.setAttribute(k,v===true?'':String(v));
+  }
+  for(const kid of kids.flat(Infinity)){
+    if(kid==null||kid===false)continue;
+    el.append(typeof kid==='object'?kid:document.createTextNode(String(kid)));
+  }
+  if(value!==undefined)el.value=value;
+  return el;
+}
+
+// ---------- сеть ----------
+async function http(path,{method='GET',body,headers={},auth=true}={}){
+  const hd={apikey:KEY,'Content-Type':'application/json',...headers};
+  if(auth&&S.session){await ensureFresh();hd.Authorization='Bearer '+S.session.access_token;}
+  const r=await fetch(SUPA_URL+path,{method,headers:hd,body:body==null?undefined:JSON.stringify(body)});
+  const text=await r.text();let j=null;
+  try{j=text?JSON.parse(text):null;}catch(e){}
+  if(!r.ok){
+    const e=new Error((j&&(j.error_description||j.msg||j.message))||text||('Ошибка '+r.status));
+    e.status=r.status;throw e;
+  }
+  return j;
+}
+function friendly(m){
+  m=String(m||'');
+  if(/invalid login/i.test(m))return 'Неверная почта или пароль';
+  if(/not confirmed/i.test(m))return 'Почта не подтверждена: открой ссылку из письма';
+  if(/Failed to fetch|NetworkError|Load failed/i.test(m))return 'Нет связи с сервером';
+  return m;
+}
+function saveSession(){try{localStorage.setItem(LS,JSON.stringify(S.session));}catch(e){}}
+function setSession(r){
+  S.session={access_token:r.access_token,refresh_token:r.refresh_token,
+    expires_at:Math.floor(Date.now()/1000)+(r.expires_in||3600),
+    email:(r.user&&r.user.email)||(S.session&&S.session.email)||''};
+  saveSession();
+}
+function logout(){
+  S.session=null;S.cur=null;S.configs=[];S.mods={};
+  try{localStorage.removeItem(LS);}catch(e){}
+  render();
+}
+async function ensureFresh(){
+  if(!S.session||S.session.expires_at-Math.floor(Date.now()/1000)>60)return;
+  try{
+    setSession(await http('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:S.session.refresh_token},auth:false}));
+  }catch(e){logout();throw new Error('Сессия истекла, войди снова');}
+}
+
+// ---------- данные ----------
+function newConfig(){return {id:null,name:'my-model',cfg:defaultConfig()};}
+function defaultConfig(){
+  const m=S.mods;
+  const L=(n,over)=>m[n]?{module:n,params:{...defaultsFor(m[n].manifest),...over}}:null;
+  const opt=m.adam||Object.values(m).find(x=>x.kind==='optimizer');
+  return {
+    input:{type:'tokens',vocab_size:256,max_len:64},
+    layers:[L('embedding',{dim:64}),L('attention_block',{dim:64,heads:4,layers:2}),L('layernorm',{}),L('linear',{units:256,activation:'none'})].filter(Boolean),
+    training:{optimizer:opt?{module:opt.name,params:defaultsFor(opt.manifest)}:{module:'',params:{}},batch_size:16,epochs:10,loss:'cross_entropy',grad_clip:1,seed:0},
+    data:{type:'text',path:'data/my_text.txt',val_split:0.1,stride:null,normalize:true}
+  };
+}
+function normalizeConfig(raw){
+  const d=defaultConfig(),r=raw||{},t=r.training||{};
+  const layers=(Array.isArray(r.layers)?r.layers:[]).map(l=>{
+    const m=S.mods[l.module];
+    return {module:l.module,params:{...(m?defaultsFor(m.manifest):{}),...(l.params||{})}};
+  });
+  const om=S.mods[t.optimizer&&t.optimizer.module];
+  const opt=t.optimizer?{module:t.optimizer.module,params:{...(om?defaultsFor(om.manifest):{}),...(t.optimizer.params||{})}}:d.training.optimizer;
+  return {input:{...d.input,...(r.input||{})},layers,
+    training:{...d.training,...t,optimizer:opt},
+    data:{...d.data,...(r.data||{})}};
+}
+function currentJSON(){
+  const c=JSON.parse(JSON.stringify(S.cur.cfg));
+  const data=c.data;
+  if(data.type==='text'){delete data.normalize;if(data.stride==null)delete data.stride;}
+  else{delete data.stride;}
+  return {schema_version:1,name:S.cur.name,input:c.input,layers:c.layers,training:c.training,data};
+}
+async function loadAll(){
+  S.busy=true;S.err='';render();
+  try{
+    const [m,c]=await Promise.all([
+      http('/rest/v1/modules?select=name,version,kind,manifest&enabled=eq.true'),
+      http('/rest/v1/model_configs?select=id,name,config,updated_at&order=updated_at.desc')]);
+    S.mods=latestModules(m);S.configs=c;
+    if(!S.cur)S.cur=newConfig();
+  }catch(e){S.err=friendly(e.message);if(e.status===401){S.busy=false;return logout();}}
+  S.busy=false;render();
+}
+async function refreshList(){
+  S.configs=await http('/rest/v1/model_configs?select=id,name,config,updated_at&order=updated_at.desc');
+}
+async function loadRuns(){
+  S.runs=[];S.runIdx=0;
+  if(!S.cur||!S.cur.id)return;
+  try{S.runs=await http('/rest/v1/checkpoints?select=id,step,metrics,created_at&config_id=eq.'+encodeURIComponent(S.cur.id)+'&order=created_at.desc&limit=8');}
+  catch(e){S.runs=[];}
+  render();
+}
+function openConfig(row){
+  S.cur={id:row.id,name:row.name,cfg:normalizeConfig(row.config)};S.note='';S.err='';S.runs=[];render();loadRuns();
+}
+async function doAuth(kind){
+  const {email,pass}=S.form;S.err='';S.note='';
+  if(!email||pass.length<6){S.err='Введи почту и пароль от 6 символов';return render();}
+  try{
+    if(kind==='up'){
+      const r=await http('/auth/v1/signup',{method:'POST',body:{email,password:pass},auth:false});
+      if(r&&r.access_token){setSession(r);return loadAll();}
+      S.note='Аккаунт создан. Подтверди почту по ссылке из письма, затем нажми «Войти».';
+      return render();
+    }
+    setSession(await http('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password:pass},auth:false}));
+    S.form.pass='';
+    await loadAll();
+  }catch(e){S.err=friendly(e.message);render();}
+}
+async function save(){
+  if(S.errs.length||S.busy)return;
+  S.busy=true;S.err='';S.note='';render();
+  try{
+    const j=currentJSON();
+    const r=await http('/rest/v1/model_configs?on_conflict=owner,name',{method:'POST',
+      body:{name:j.name,config:j,schema_version:1},
+      headers:{Prefer:'resolution=merge-duplicates,return=representation'}});
+    S.cur.id=r[0].id;
+    await refreshList();
+    S.note='Сохранено в облако ✓';
+  }catch(e){S.err=friendly(e.message);}
+  S.busy=false;render();
+  if(S.cur.id)loadRuns();
+}
+async function removeConfig(){
+  if(!S.cur.id){S.cur=newConfig();return render();}
+  if(!confirm(`Удалить «${S.cur.name}» из облака?`))return;
+  S.busy=true;render();
+  try{
+    await http('/rest/v1/model_configs?id=eq.'+encodeURIComponent(S.cur.id),{method:'DELETE'});
+    await refreshList();S.cur=newConfig();S.note='Удалено';
+  }catch(e){S.err=friendly(e.message);}
+  S.busy=false;render();
+}
+function download(){
+  const j=currentJSON();
+  const a=h('a',{href:URL.createObjectURL(new Blob([JSON.stringify(j,null,2)],{type:'application/json'})),download:(j.name||'config')+'.json'});
+  document.body.append(a);a.click();a.remove();
+}
+async function copyJSON(){
+  try{await navigator.clipboard.writeText(JSON.stringify(currentJSON(),null,2));S.note='JSON скопирован';}
+  catch(e){S.note='Не удалось скопировать: открой «Показать JSON» и скопируй вручную';}
+  S.err='';render();
+}
+function importJSON(text){
+  try{
+    const o=JSON.parse(text);
+    S.cur={id:null,name:/^[A-Za-z0-9_-]{1,60}$/.test(o.name||'')?o.name:S.cur.name,cfg:normalizeConfig(o)};
+    S.err='';S.note='Конфиг загружен из JSON';
+  }catch(e){S.err='Не удалось разобрать JSON: '+e.message;S.note='';}
+  render();
+}
+
+// ---------- интерфейс ----------
+function numInput(val,isIntType,onSet,min,max){
+  const i=h('input',{type:'number',inputmode:isIntType?'numeric':'decimal',step:isIntType?'1':'any',min,max,value:val==null?'':String(val)});
+  i.addEventListener('input',()=>onSet(i.value===''?null:Number(i.value)));
+  return i;
+}
+function fld(label,ctl,hint,cls){
+  return h('label',{class:'fld '+(cls||'')},h('span',{},label),ctl,hint&&h('small',{},hint));
+}
+function numF(label,obj,key,isIntType,min,max){
+  const hint=(min!=null||max!=null)?`${min!=null?'мин '+min:''}${min!=null&&max!=null?', ':''}${max!=null?'макс '+max:''}`:'';
+  return fld(label,numInput(obj[key],isIntType,v=>{obj[key]=v;refreshErrors();},min,max),hint);
+}
+function selF(label,value,options,onSet){
+  return fld(label,h('select',{value,onchange:e=>onSet(e.target.value)},
+    options.map(o=>{const [v,t]=Array.isArray(o)?o:[o,o];return h('option',{value:v},t);})));
+}
+function paramField(spec,key,params){
+  const t=spec.type,label=spec.title||key,set=v=>{params[key]=v;refreshErrors();};
+  if(t==='int'||t==='float')return numF(label,params,key,t==='int',spec.min,spec.max);
+  if(t==='bool')return h('label',{class:'fld chk'},h('input',{type:'checkbox',checked:params[key],onchange:e=>set(e.target.checked)}),h('span',{},label));
+  if(t==='enum')return selF(label,params[key],spec.options,set);
+  return fld(label,h('input',{type:'text',value:params[key]==null?'':params[key],oninput:e=>set(e.target.value)}));
+}
+function card(title,...kids){return h('div',{class:'card'},h('h3',{},title),...kids);}
+
+function changeInputType(v){
+  const c=S.cur.cfg,inp=c.input,m=S.mods;
+  inp.type=v;
+  for(const k of ['vocab_size','max_len','features'])delete inp[k];
+  if(v==='tokens'){inp.vocab_size=256;inp.max_len=64;}else inp.features=10;
+  c.training.loss=defaultLoss(v);
+  c.data.type=v==='tokens'?'text':'csv';
+  c.data.path=v==='tokens'?'data/my_text.txt':'data/my_table.csv';
+  if(v==='tokens')c.layers=defaultConfig().layers;
+  else if(m.linear){
+    const d=defaultsFor(m.linear.manifest);
+    c.layers=[{module:'linear',params:{...d,units:16,activation:'relu'}},{module:'linear',params:{...d,units:1,activation:'none'}}];
+  }
+  render();
+}
+function inputCard(){
+  const inp=S.cur.cfg.input,c=S.cur.cfg;
+  const onType=changeInputType;
+  return card('Вход',h('div',{class:'grid'},
+    selF('Тип данных',inp.type,[['tokens','Текст (токены)'],['table','Таблица (числа)']],onType),
+    inp.type==='tokens'?[numF('Размер словаря',inp,'vocab_size',true,1,1e7),numF('Длина последовательности',inp,'max_len',true,1,1e6)]
+      :numF('Число признаков',inp,'features',true,1,1e5)));
+}
+function layerBox(l,i,n){
+  const m=S.mods[l.module];
+  const move=d=>{const L=S.cur.cfg.layers,j=i+d;[L[i],L[j]]=[L[j],L[i]];render();};
+  return h('div',{class:'layer'},
+    h('div',{class:'layerhead'},h('b',{},`${i+1}. ${m?titleOf(m):'Неизвестный модуль: '+l.module}`),
+      h('span',{class:'row'},
+        h('button',{class:'ghost icon',disabled:i===0,onclick:()=>move(-1),'aria-label':'Выше'},'▲'),
+        h('button',{class:'ghost icon',disabled:i===n-1,onclick:()=>move(1),'aria-label':'Ниже'},'▼'),
+        h('button',{class:'danger icon',onclick:()=>{S.cur.cfg.layers.splice(i,1);render();},'aria-label':'Удалить'},'✕'))),
+    m&&h('div',{class:'grid'},Object.entries(m.manifest.params||{}).map(([k,s])=>paramField(s,k,l.params))));
+}
+function layersCard(){
+  const L=S.cur.cfg.layers,opts=Object.values(S.mods).filter(m=>m.kind==='layer');
+  let pick=opts[0]&&opts[0].name;
+  return card(`Слои (${L.length})`,L.map((l,i)=>layerBox(l,i,L.length)),
+    h('div',{class:'row'},
+      h('select',{value:pick,onchange:e=>{pick=e.target.value;}},opts.map(m=>h('option',{value:m.name},titleOf(m)))),
+      h('button',{disabled:!opts.length,onclick:()=>{if(!pick)return;L.push({module:pick,params:defaultsFor(S.mods[pick].manifest)});render();}},'+ Добавить слой')));
+}
+function trainCard(){
+  const t=S.cur.cfg.training,opts=Object.values(S.mods).filter(m=>m.kind==='optimizer'),om=S.mods[t.optimizer.module];
+  return card('Обучение',h('div',{class:'grid'},
+    selF('Оптимизатор',t.optimizer.module,opts.map(m=>[m.name,titleOf(m)]),v=>{t.optimizer={module:v,params:defaultsFor(S.mods[v].manifest)};render();}),
+    numF('Размер батча',t,'batch_size',true,1),numF('Число эпох',t,'epochs',true,1),
+    selF('Функция потерь',t.loss,[['cross_entropy','cross_entropy (классы/токены)'],['mse','mse (числа)']],v=>{t.loss=v;refreshErrors();}),
+    numF('Обрезка градиента (0 = выкл.)',t,'grad_clip',false,0),numF('Seed',t,'seed',true)),
+    om&&h('div',{class:'grid',style:'margin-top:10px'},Object.entries(om.manifest.params||{}).map(([k,s])=>paramField(s,k,t.optimizer.params))));
+}
+function dataCard(){
+  const d=S.cur.cfg.data;
+  return card('Данные',h('div',{class:'grid'},
+    selF('Тип',d.type,[['text','Текст (байты)'],['csv','CSV-таблица']],v=>{d.type=v;d.path=v==='text'?'data/my_text.txt':'data/my_table.csv';render();}),
+    fld('Путь к файлу в проекте',h('input',{type:'text',value:d.path||'',oninput:e=>{d.path=e.target.value;refreshErrors();}})),
+    numF('Доля проверочных данных',d,'val_split',false,0,0.9),
+    d.type==='text'?numF('Шаг окна (пусто = длина)',d,'stride',true,1)
+      :h('label',{class:'fld chk'},h('input',{type:'checkbox',checked:d.normalize!==false,onchange:e=>{d.normalize=e.target.checked;}}),h('span',{},'Нормализовать признаки'))));
+}
+function runsCard(){
+  if(!S.cur.id)return null;
+  const runs=S.runs||[],fmt=v=>v==null?'?':Number(v).toFixed(4);
+  if(!runs.length)return card('История обучения',h('small',{},`Пока пусто. На планшете: python train.py --cloud ${S.cur.name} --upload (или запусти train.py без аргументов и выбери конфиг)`));
+  const i=Math.min(S.runIdx,runs.length-1),m=runs[i].metrics||{},hist=m.history||[],last=hist[hist.length-1]||{};
+  const chart=h('div',{class:'chart'});
+  chart.innerHTML=chartSVG(hist);
+  return card('История обучения',
+    h('div',{class:'row'},runs.map((x,j)=>h('button',{class:j===i?'':'ghost',onclick:()=>{S.runIdx=j;render();}},(x.created_at||'').slice(5,16).replace('T',' ')))),
+    h('p',{},`Параметров: ${m.params!=null?Number(m.params).toLocaleString('ru-RU'):'?'} · эпох: ${m.epochs!=null?m.epochs:hist.length} · loss ${fmt(last.loss)}`
+      +(last.val_loss!=null?` · проверка ${fmt(last.val_loss)}`:'')+(last.val_acc!=null?` · точность ${fmt(last.val_acc)}`:'')),
+    chart,h('small',{},'Синяя линия: обучение, оранжевая: проверка'));
+}
+function actionsCard(){
+  let imp='';
+  return card('Действия',
+    h('div',{class:'row'},
+      h('button',{id:'savebtn',onclick:save},'Сохранить в облако'),
+      h('button',{class:'ghost',onclick:download},'Скачать JSON'),
+      h('button',{class:'ghost',onclick:copyJSON},'Копировать JSON'),
+      h('button',{class:'danger',onclick:removeConfig},S.cur.id?'Удалить':'Сбросить')),
+    h('details',{},h('summary',{},'Показать JSON'),h('textarea',{id:'jsonview',readonly:true})),
+    h('details',{},h('summary',{},'Импорт JSON'),h('textarea',{oninput:e=>{imp=e.target.value;},placeholder:'Вставь JSON конфига'}),
+      h('button',{class:'ghost',onclick:()=>importJSON(imp)},'Загрузить')));
+}
+function refreshErrors(){
+  if(!S.cur)return;
+  const errs=validateConfig(currentJSON(),S.mods);
+  S.errs=errs;
+  const box=document.getElementById('errors');
+  if(box){
+    box.replaceChildren(...[errs.length?h('b',{class:'err'},`Нужно исправить (${errs.length}):`):h('b',{class:'ok'},'Конфиг корректен ✓'),
+      errs.length>0&&h('ul',{},errs.map(e=>h('li',{},e))),
+      (e=>e!=null&&h('div',{class:'hint'},'Размер модели: ≈ '+fmtCount(e)+' параметров'))(estimateParams(currentJSON()))].filter(Boolean));
+  }
+  const sb=document.getElementById('savebtn');if(sb)sb.disabled=errs.length>0||S.busy;
+  const jv=document.getElementById('jsonview');if(jv)jv.value=JSON.stringify(currentJSON(),null,2);
+}
+function authView(){
+  return h('div',{class:'card auth'},h('h1',{},'NeuroCore'),h('p',{class:'muted'},'Вход в панель настройки · '+VERSION),
+    h('input',{type:'email',placeholder:'Почта',autocomplete:'username',value:S.form.email,oninput:e=>{S.form.email=e.target.value.trim();}}),
+    h('input',{type:'password',placeholder:'Пароль (от 6 символов)',autocomplete:'current-password',value:S.form.pass,oninput:e=>{S.form.pass=e.target.value;}}),
+    S.err&&h('p',{class:'err'},S.err),S.note&&h('p',{class:'ok'},S.note),
+    h('div',{class:'row'},h('button',{onclick:()=>doAuth('in')},'Войти'),h('button',{class:'ghost',onclick:()=>doAuth('up')},'Регистрация')));
+}
+function sidebar(){
+  return h('div',{class:'card'},h('h3',{},'Конфигурации'),
+    h('button',{class:'cfgbtn',onclick:()=>{S.cur=newConfig();S.note='';S.err='';render();}},'＋ Новая'),
+    S.configs.map(r=>h('button',{class:'cfgbtn'+(S.cur&&S.cur.id===r.id?' active':''),onclick:()=>openConfig(r)},
+      r.name,h('br'),h('small',{},(r.updated_at||'').slice(0,16).replace('T',' ')))),
+    !S.configs.length&&h('small',{},'Пока пусто: настрой и сохрани первую'));
+}
+function tabs(){
+  const b=(id,t)=>h('button',{class:S.tab===id?'':'ghost',onclick:()=>{S.tab=id;try{localStorage.setItem('nc_tab',id);}catch(e){}render();}},t);
+  return h('div',{class:'tabs'},b('simple','Простой'),b('full','Полный'));
+}
+function slider(title,n,idx,desc,hint,onApply,left,right){
+  const out=h('b',{},desc(idx)),hintEl=h('div',{class:'hint'},hint(idx));
+  const r=h('input',{type:'range',min:1,max:n,step:1,value:idx+1});
+  r.addEventListener('input',()=>{const i=Number(r.value)-1;out.replaceChildren(desc(i));hintEl.replaceChildren(hint(i));});
+  r.addEventListener('change',()=>onApply(Number(r.value)-1));
+  return h('div',{class:'card slider'},h('div',{class:'row',style:'justify-content:space-between'},h('span',{},title),out),r,
+    h('div',{class:'row cap'},h('small',{},left),h('small',{},right)),hintEl);
+}
+function simpleView(){
+  const c=S.cur,cfg=c.cfg,est=estimateParams(currentJSON());
+  const upd=fn=>i=>{fn(cfg,i);render();};
+  const op=cfg.training.optimizer&&cfg.training.optimizer.params;
+  const sl=[
+    slider('Ум модели',SIZE_LEVELS.length,sizeLevel(cfg),i=>SIZE_LEVELS[i].name,i=>SIZE_HINTS[i],upd(applySize),'проще и быстрее','умнее, но медленнее'),
+    slider('Сколько учить',EPOCH_LEVELS.length,nearest(EPOCH_LEVELS,cfg.training.epochs),i=>EPOCH_LEVELS[i]+' проходов по данным',i=>EPOCH_HINTS[i],upd((x,i)=>{x.training.epochs=EPOCH_LEVELS[i];}),'меньше','дольше')];
+  if(op&&'lr' in op)sl.push(slider('Скорость усвоения',LR_LEVELS.length,nearest(LR_LEVELS,op.lr),i=>LR_NAMES[i],i=>LR_HINTS[i],upd(applyLR),'осторожно','быстро, но рискованно'));
+  if(cfg.input.type==='tokens')sl.push(slider('Память о тексте',CTX_LEVELS.length,nearest(CTX_LEVELS,cfg.input.max_len),i=>'помнит '+CTX_LEVELS[i]+' знаков',i=>CTX_HINTS[i],upd(applyCtx),'короткая','длинная'));
+  if(hasDropout(cfg))sl.push(slider('Защита от зубрёжки',DROP_LEVELS.length,dropLevel(cfg),i=>DROP_NAMES[i],i=>DROP_HINTS[i],upd(applyDrop),'выключена','сильная'));
+  return [
+    h('div',{class:'card'},h('p',{class:'hint',style:'margin:0'},'Двигай ползунки: чем правее, тем модель умнее, но дольше учится. Остальное подберётся само. Точная настройка: вкладка «Полный».')),
+    card('Что учим',h('div',{class:'grid'},
+      fld('Название',h('input',{type:'text',value:c.name,oninput:e=>{c.name=e.target.value;refreshErrors();},autocapitalize:'none'}),'латиница, цифры, - и _'),
+      selF('Тип данных',cfg.input.type,[['tokens','Текст'],['table','Таблица с числами']],changeInputType),
+      fld('Файл с данными',h('input',{type:'text',value:cfg.data.path||'',oninput:e=>{cfg.data.path=e.target.value;refreshErrors();}}),'путь внутри папки проекта'))),
+    ...sl,
+    h('div',{class:'card'},h('b',{},'Размер: '+(est==null?'нельзя посчитать для этих слоёв':'≈ '+fmtCount(est)+' параметров')),h('div',{class:'hint'},sizeNote(est))),
+    h('div',{class:'card',id:'errors'}),actionsCard(),runsCard()];
+}
+function fullView(){
+  const c=S.cur;
+  return [card(c.id?'Имя конфигурации (сохранена)':'Имя конфигурации (новая)',
+      h('input',{type:'text',value:c.name,oninput:e=>{c.name=e.target.value;refreshErrors();},autocapitalize:'none'}),
+      h('small',{},'Латиница, цифры, - и _. Другое имя создаст отдельную копию.')),
+    inputCard(),layersCard(),trainCard(),dataCard(),runsCard(),
+    h('div',{class:'card',id:'errors'}),actionsCard()];
+}
+function editor(){
+  return h('div',{},
+    S.err&&h('div',{class:'card err'},S.err),S.note&&h('div',{class:'card ok'},S.note),
+    !Object.keys(S.mods).length&&h('div',{class:'card err'},'Список модулей пуст. Выполни supabase/modules_sync.sql в Supabase SQL Editor.'),
+    tabs(),...(S.tab==='simple'?simpleView():fullView()));
+}
+function render(){
+  const root=document.getElementById('app'),y=window.scrollY||0;
+  root.replaceChildren();
+  if(!S.session){root.append(authView());return;}
+  root.append(h('header',{},h('b',{},'NeuroCore '+VERSION),h('span',{class:'row'},h('small',{},S.session.email||''),h('button',{class:'ghost',onclick:logout},'Выйти'))));
+  root.append(h('div',{class:'layout'},sidebar(),S.busy&&!S.cur?h('div',{class:'card'},'Загрузка…'):(S.cur?editor():h('div'))));
+  refreshErrors();
+  window.scrollTo(0,y);
+}
+async function boot(){
+  try{S.tab=localStorage.getItem('nc_tab')==='full'?'full':'simple';}catch(e){}
+  const p=new URLSearchParams((location.hash||'').slice(1));
+  if(p.get('access_token')){
+    S.session={access_token:p.get('access_token'),refresh_token:p.get('refresh_token'),
+      expires_at:Math.floor(Date.now()/1000)+Number(p.get('expires_in')||3600),email:''};
+    history.replaceState(null,'',location.pathname+location.search);
+    try{S.session.email=(await http('/auth/v1/user')).email||'';}catch(e){}
+    saveSession();
+  }else{
+    try{S.session=JSON.parse(localStorage.getItem(LS)||'null');}catch(e){S.session=null;}
+  }
+  if(S.session)return loadAll();
+  render();
+}
+window.__nc={S,render,doAuth,save,refreshErrors,validateConfig,currentJSON,importJSON,loadRuns,chartSVG,estimateParams,applySize,sizeLevel,nearest,changeInputType,SIZE_LEVELS};
+boot();
+</script>
+</body>
+</html>
