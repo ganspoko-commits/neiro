@@ -1,0 +1,83 @@
+{
+ "format": 1,
+ "modules": {
+  "adam": {
+   "version": "1.1.0",
+   "files": {
+    "manifest.json": {
+     "sha256": "e8a9f36c6f4ce375bc1d200785b00796c731f446886ac91db7793ececb74594d",
+     "content": "{\n \"name\": \"adam\",\n \"version\": \"1.1.0\",\n \"kind\": \"optimizer\",\n \"title\": \"Adam\",\n \"params\": {\n  \"lr\": {\n   \"type\": \"float\",\n   \"min\": 1e-08,\n   \"max\": 1,\n   \"default\": 0.001,\n   \"title\": \"Скорость обучения\"\n  },\n  \"beta1\": {\n   \"type\": \"float\",\n   \"min\": 0,\n   \"max\": 0.9999,\n   \"default\": 0.9,\n   \"title\": \"Beta1\"\n  },\n  \"beta2\": {\n   \"type\": \"float\",\n   \"min\": 0,\n   \"max\": 0.9999,\n   \"default\": 0.999,\n   \"title\": \"Beta2\"\n  },\n  \"weight_decay\": {\n   \"type\": \"float\",\n   \"min\": 0,\n   \"max\": 1,\n   \"default\": 0.0,\n   \"title\": \"Weight decay\"\n  }\n }\n}"
+    },
+    "module.py": {
+     "sha256": "0ac9800d0adb4951382b5fce4290937e0d066282a1c9774f1135ba975af3fcab",
+     "content": "import numpy as np\n\n\nclass Adam:\n    def __init__(self, p):\n        self.lr, self.b1, self.b2, self.wd = p[\"lr\"], p[\"beta1\"], p[\"beta2\"], p[\"weight_decay\"]\n        self.m, self.v, self.t = {}, {}, 0\n\n    def step(self, params, grads):\n        self.t += 1\n        c1, c2 = 1.0 - self.b1 ** self.t, 1.0 - self.b2 ** self.t\n        for k, p in params.items():\n            g = grads[k]\n            m = self.m.setdefault(k, np.zeros_like(p))\n            v = self.v.setdefault(k, np.zeros_like(p))\n            m *= self.b1\n            m += (1.0 - self.b1) * g\n            v *= self.b2\n            v += (1.0 - self.b2) * g * g\n            if self.wd:\n                p -= self.lr * self.wd * p\n            p -= self.lr * (m / c1) / (np.sqrt(v / c2) + 1e-8)\n\n\ndef build(params):\n    return Adam(params)\n"
+    }
+   }
+  },
+  "attention_block": {
+   "version": "1.2.0",
+   "files": {
+    "manifest.json": {
+     "sha256": "5d8e4cdc0ffe666a9c814778e1334581198bb8fce3b675ccbd660b27b59250de",
+     "content": "{\n \"name\": \"attention_block\",\n \"version\": \"1.2.0\",\n \"kind\": \"layer\",\n \"title\": \"Блок внимания (трансформер)\",\n \"params\": {\n  \"dim\": {\n   \"type\": \"int\",\n   \"min\": 1,\n   \"max\": 8192,\n   \"default\": 64,\n   \"title\": \"Размер модели\"\n  },\n  \"heads\": {\n   \"type\": \"int\",\n   \"min\": 1,\n   \"max\": 128,\n   \"default\": 4,\n   \"title\": \"Голов внимания\"\n  },\n  \"layers\": {\n   \"type\": \"int\",\n   \"min\": 1,\n   \"max\": 128,\n   \"default\": 2,\n   \"title\": \"Слоёв\"\n  },\n  \"ff_mult\": {\n   \"type\": \"int\",\n   \"min\": 1,\n   \"max\": 16,\n   \"default\": 4,\n   \"title\": \"Множитель FFN\"\n  },\n  \"dropout\": {\n   \"type\": \"float\",\n   \"min\": 0,\n   \"max\": 0.9,\n   \"default\": 0.1,\n   \"title\": \"Dropout\"\n  },\n  \"causal\": {\n   \"type\": \"bool\",\n   \"default\": true,\n   \"title\": \"Причинная маска (только прошлое)\"\n  }\n },\n \"rules\": [\n  {\n   \"type\": \"divisible\",\n   \"a\": \"dim\",\n   \"b\": \"heads\",\n   \"message\": \"размер модели должен делиться на число голов\"\n  }\n ]\n}"
+    },
+    "module.py": {
+     "sha256": "be92d460f6bb4e29db1f436c36d963a561a0f9a6db86ea22947b5757009c9830",
+     "content": "import numpy as np\nfrom nc.layer import Layer\nfrom nc.ops import gelu, gelu_grad, softmax, layer_norm_fwd, layer_norm_bwd, dropout\n\n\ndef validate(params):\n    if params[\"dim\"] % params[\"heads\"] != 0:\n        return [\"dim должен делиться на heads без остатка\"]\n    return []\n\n\ndef _mm(a, d):\n    \"\"\"Градиент весов: a.T @ d по всем ведущим осям.\"\"\"\n    return a.reshape(-1, a.shape[-1]).T @ d.reshape(-1, d.shape[-1])\n\n\nclass AttentionBlock(Layer):\n    def __init__(self, p, in_shape, rng):\n        super().__init__(in_shape)\n        d, f = p[\"dim\"], p[\"dim\"] * p[\"ff_mult\"]\n        self.n, self.h, self.causal, self.drop = p[\"layers\"], p[\"heads\"], p[\"causal\"], p[\"dropout\"]\n        P = self.params\n\n        def w(*shape):\n            return (rng.standard_normal(shape) * 0.02).astype(np.float32)\n\n        for i in range(self.n):\n            P[f\"b{i}.ln1_g\"], P[f\"b{i}.ln1_b\"] = np.ones(d, np.float32), np.zeros(d, np.float32)\n            P[f\"b{i}.Wq\"], P[f\"b{i}.Wk\"], P[f\"b{i}.Wv\"], P[f\"b{i}.Wo\"] = w(d, d), w(d, d), w(d, d), w(d, d)\n            P[f\"b{i}.ln2_g\"], P[f\"b{i}.ln2_b\"] = np.ones(d, np.float32), np.zeros(d, np.float32)\n            P[f\"b{i}.W1\"], P[f\"b{i}.b1\"] = w(d, f), np.zeros(f, np.float32)\n            P[f\"b{i}.W2\"], P[f\"b{i}.b2\"] = w(f, d), np.zeros(d, np.float32)\n\n    def _fwd(self, i, x, train):\n        P, H = self.params, self.h\n        B, T, D = x.shape\n        dh = D // H\n        h1, ln1 = layer_norm_fwd(x, P[f\"b{i}.ln1_g\"], P[f\"b{i}.ln1_b\"], 1e-5)\n        q, k, v = [(h1 @ P[f\"b{i}.{n}\"]).reshape(B, T, H, dh).transpose(0, 2, 1, 3)\n                   for n in (\"Wq\", \"Wk\", \"Wv\")]\n        s = q @ k.transpose(0, 1, 3, 2) / float(dh) ** 0.5\n        if self.causal:\n            s = np.where(np.triu(np.ones((T, T), bool), 1), -1e9, s)\n        p = softmax(s)\n        a = (p @ v).transpose(0, 2, 1, 3).reshape(B, T, D)\n        ao, m1 = dropout(a @ P[f\"b{i}.Wo\"], self.drop, self.rng, train)\n        x1 = x + ao\n        h2, ln2 = layer_norm_fwd(x1, P[f\"b{i}.ln2_g\"], P[f\"b{i}.ln2_b\"], 1e-5)\n        z1 = h2 @ P[f\"b{i}.W1\"] + P[f\"b{i}.b1\"]\n        g = gelu(z1)\n        f, m2 = dropout(g @ P[f\"b{i}.W2\"] + P[f\"b{i}.b2\"], self.drop, self.rng, train)\n        if train:\n            self.cache.append(dict(ln1=ln1, ln2=ln2, h1=h1, h2=h2, q=q, k=k, v=v, p=p,\n                                   a=a, z1=z1, g=g, m1=m1, m2=m2))\n        return x1 + f\n\n    def _bwd(self, i, dout):\n        P, H, c, G = self.params, self.h, self.cache[i], self.grads\n        B, T, D = dout.shape\n        dh = D // H\n        df = dout if c[\"m2\"] is None else dout * c[\"m2\"]\n        G[f\"b{i}.W2\"], G[f\"b{i}.b2\"] = _mm(c[\"g\"], df), df.reshape(-1, D).sum(axis=0)\n        dz1 = (df @ P[f\"b{i}.W2\"].T) * gelu_grad(c[\"z1\"])\n        G[f\"b{i}.W1\"], G[f\"b{i}.b1\"] = _mm(c[\"h2\"], dz1), dz1.reshape(-1, dz1.shape[-1]).sum(axis=0)\n        dln2, G[f\"b{i}.ln2_g\"], G[f\"b{i}.ln2_b\"] = layer_norm_bwd(dz1 @ P[f\"b{i}.W1\"].T, P[f\"b{i}.ln2_g\"], c[\"ln2\"])\n        dx1 = dout + dln2\n        dao = dx1 if c[\"m1\"] is None else dx1 * c[\"m1\"]\n        G[f\"b{i}.Wo\"] = _mm(c[\"a\"], dao)\n        da = (dao @ P[f\"b{i}.Wo\"].T).reshape(B, T, H, dh).transpose(0, 2, 1, 3)\n        p, q, k, v = c[\"p\"], c[\"q\"], c[\"k\"], c[\"v\"]\n        dp = da @ v.transpose(0, 1, 3, 2)\n        dv = p.transpose(0, 1, 3, 2) @ da\n        ds = p * (dp - (dp * p).sum(axis=-1, keepdims=True))\n        sc = float(dh) ** 0.5\n        dq, dk = ds @ k / sc, ds.transpose(0, 1, 3, 2) @ q / sc\n\n        def merge(t):\n            return t.transpose(0, 2, 1, 3).reshape(B, T, D)\n\n        dq, dk, dv = merge(dq), merge(dk), merge(dv)\n        G[f\"b{i}.Wq\"], G[f\"b{i}.Wk\"], G[f\"b{i}.Wv\"] = _mm(c[\"h1\"], dq), _mm(c[\"h1\"], dk), _mm(c[\"h1\"], dv)\n        dh1 = dq @ P[f\"b{i}.Wq\"].T + dk @ P[f\"b{i}.Wk\"].T + dv @ P[f\"b{i}.Wv\"].T\n        dln1, G[f\"b{i}.ln1_g\"], G[f\"b{i}.ln1_b\"] = layer_norm_bwd(dh1, P[f\"b{i}.ln1_g\"], c[\"ln1\"])\n        return dx1 + dln1\n\n    def forward(self, x, train=False):\n        self.cache = [] if train else None\n        for i in range(self.n):\n            x = self._fwd(i, x, train)\n        return x\n\n    def backward(self, dout):\n        self.grads = {}\n        for i in reversed(range(self.n)):\n            dout = self._bwd(i, dout)\n        return dout\n\n\ndef build(params, in_shape, ctx, rng):\n    if len(in_shape) != 2 or in_shape[1] != params[\"dim\"]:\n        raise ValueError(f\"нужен вход (длина, {params['dim']}), получено {in_shape}; \"\n                         \"проверь dim и слой перед блоком\")\n    return AttentionBlock(params, in_shape, rng)\n"
+    }
+   }
+  },
+  "embedding": {
+   "version": "1.0.0",
+   "files": {
+    "manifest.json": {
+     "sha256": "fa7acfa7f6d711440a7e444d027a3f189039f14c196a8b8ab2e70a3897b8c408",
+     "content": "{\"name\":\"embedding\",\"version\":\"1.0.0\",\"kind\":\"layer\",\"title\":\"Эмбеддинг\",\n \"params\":{\"dim\":{\"type\":\"int\",\"min\":1,\"max\":8192,\"default\":64,\"title\":\"Размер вектора\"},\n           \"dropout\":{\"type\":\"float\",\"min\":0,\"max\":0.9,\"default\":0.0,\"title\":\"Dropout\"}}}\n"
+    },
+    "module.py": {
+     "sha256": "4e22c40b18cc3f70def3372a344d34172b1d3ea4b83c1657ae1b657a641a222a",
+     "content": "import numpy as np\nfrom nc.layer import Layer\nfrom nc.ops import dropout\n\n\nclass Embedding(Layer):\n    def __init__(self, p, ctx, rng):\n        d, v, t = p[\"dim\"], ctx[\"vocab_size\"], ctx[\"max_len\"]\n        super().__init__((t, d))\n        self.v, self.t, self.drop = v, t, p[\"dropout\"]\n        self.params = {\n            \"tok\": (rng.standard_normal((v, d)) * 0.02).astype(np.float32),\n            \"pos\": (rng.standard_normal((t, d)) * 0.02).astype(np.float32),\n        }\n\n    def forward(self, x, train=False):\n        x = np.asarray(x)\n        if x.ndim != 2 or x.shape[1] > self.t:\n            raise ValueError(f\"ожидается (батч, до {self.t}) токенов, получено {x.shape}\")\n        if x.min() < 0 or x.max() >= self.v:\n            raise ValueError(f\"id токена вне диапазона 0..{self.v - 1}\")\n        y = self.params[\"tok\"][x] + self.params[\"pos\"][: x.shape[1]]\n        y, mask = dropout(y, self.drop, self.rng, train)\n        if train:\n            self.cache = (x, mask)\n        return y\n\n    def backward(self, dout):\n        x, mask = self.cache\n        if mask is not None:\n            dout = dout * mask\n        dtok = np.zeros_like(self.params[\"tok\"])\n        np.add.at(dtok, x, dout)\n        dpos = np.zeros_like(self.params[\"pos\"])\n        dpos[: x.shape[1]] = dout.sum(axis=0)\n        self.grads = {\"tok\": dtok, \"pos\": dpos}\n        return None\n\n\ndef build(params, in_shape, ctx, rng):\n    if ctx[\"type\"] != \"tokens\":\n        raise ValueError(\"работает только со входом типа tokens\")\n    return Embedding(params, ctx, rng)\n"
+    }
+   }
+  },
+  "layernorm": {
+   "version": "1.0.0",
+   "files": {
+    "manifest.json": {
+     "sha256": "8e286a9b67d54aceb9ad534c47fe8a6b768216d626b0b0f47ac3674b818ce288",
+     "content": "{\"name\":\"layernorm\",\"version\":\"1.0.0\",\"kind\":\"layer\",\"title\":\"Нормализация слоя\",\n \"params\":{\"eps\":{\"type\":\"float\",\"min\":1e-12,\"max\":1,\"default\":1e-5,\"title\":\"Epsilon\"}}}\n"
+    },
+    "module.py": {
+     "sha256": "e02993e7f1dcc546eaa4bebcd9a18315d5ae80cf8fe26c4e744eb08aafc3e0cf",
+     "content": "import numpy as np\nfrom nc.layer import Layer\nfrom nc.ops import layer_norm_fwd, layer_norm_bwd\n\n\nclass LayerNorm(Layer):\n    def __init__(self, p, in_shape):\n        super().__init__(in_shape)\n        self.eps = float(p[\"eps\"])\n        self.params = {\"g\": np.ones(in_shape[-1], np.float32), \"b\": np.zeros(in_shape[-1], np.float32)}\n\n    def forward(self, x, train=False):\n        y, c = layer_norm_fwd(x, self.params[\"g\"], self.params[\"b\"], self.eps)\n        if train:\n            self.cache = c\n        return y\n\n    def backward(self, dout):\n        dx, dg, db = layer_norm_bwd(dout, self.params[\"g\"], self.cache)\n        self.grads = {\"g\": dg, \"b\": db}\n        return dx\n\n\ndef build(params, in_shape, ctx, rng):\n    return LayerNorm(params, in_shape)\n"
+    }
+   }
+  },
+  "linear": {
+   "version": "1.0.0",
+   "files": {
+    "manifest.json": {
+     "sha256": "7479b1bdfd8469cbda46ca65b54e30fd3898a12bccf9ca1b6b94181bfddab0d1",
+     "content": "{\"name\":\"linear\",\"version\":\"1.0.0\",\"kind\":\"layer\",\"title\":\"Полносвязный слой\",\n \"params\":{\"units\":{\"type\":\"int\",\"min\":1,\"max\":1000000,\"default\":64,\"title\":\"Нейронов\"},\n           \"activation\":{\"type\":\"enum\",\"options\":[\"none\",\"relu\",\"gelu\",\"tanh\",\"sigmoid\"],\"default\":\"relu\",\"title\":\"Активация\"},\n           \"bias\":{\"type\":\"bool\",\"default\":true,\"title\":\"Смещение\"}}}\n"
+    },
+    "module.py": {
+     "sha256": "bfbaef6bd919f9780717af2364be76e3fd9b8a8a9f09badb0a41ed74031f09c2",
+     "content": "import numpy as np\nfrom nc.layer import Layer\nfrom nc.ops import ACTIVATIONS, ACTIVATION_GRADS\n\n\nclass Linear(Layer):\n    def __init__(self, p, in_shape, rng):\n        n_in, n_out = in_shape[-1], p[\"units\"]\n        super().__init__(in_shape[:-1] + (n_out,))\n        self.name = p[\"activation\"]\n        self.act, self.act_grad = ACTIVATIONS[self.name], ACTIVATION_GRADS[self.name]\n        self.params = {\"W\": (rng.standard_normal((n_in, n_out)) / np.sqrt(n_in)).astype(np.float32)}\n        if p[\"bias\"]:\n            self.params[\"b\"] = np.zeros(n_out, np.float32)\n\n    def forward(self, x, train=False):\n        z = x @ self.params[\"W\"]\n        if \"b\" in self.params:\n            z = z + self.params[\"b\"]\n        y = self.act(z)\n        if train:\n            self.cache = (x, z, y)\n        return y\n\n    def backward(self, dout):\n        x, z, y = self.cache\n        dz = dout * self.act_grad(z, y)\n        x2, dz2 = x.reshape(-1, x.shape[-1]), dz.reshape(-1, dz.shape[-1])\n        self.grads = {\"W\": x2.T @ dz2}\n        if \"b\" in self.params:\n            self.grads[\"b\"] = dz2.sum(axis=0)\n        return dz @ self.params[\"W\"].T\n\n\ndef build(params, in_shape, ctx, rng):\n    return Linear(params, in_shape, rng)\n"
+    }
+   }
+  },
+  "sgd": {
+   "version": "1.0.0",
+   "files": {
+    "manifest.json": {
+     "sha256": "47877b8bbdc0505a817ab307cd86deeb7435ddf8405f18c5aff0d4de2905eb48",
+     "content": "{\"name\":\"sgd\",\"version\":\"1.0.0\",\"kind\":\"optimizer\",\"title\":\"SGD\",\n \"params\":{\"lr\":{\"type\":\"float\",\"min\":1e-8,\"max\":1,\"default\":0.01,\"title\":\"Скорость обучения\"},\n           \"momentum\":{\"type\":\"float\",\"min\":0,\"max\":0.9999,\"default\":0.9,\"title\":\"Момент\"}}}\n"
+    },
+    "module.py": {
+     "sha256": "717559c15ffa6264ab56b6f2bdbfe60f6b3b2531e28626d8e6992fb15d46a8a3",
+     "content": "import numpy as np\n\n\nclass SGD:\n    def __init__(self, p):\n        self.lr, self.mom, self.v = p[\"lr\"], p[\"momentum\"], {}\n\n    def step(self, params, grads):\n        for k, p in params.items():\n            v = self.v.setdefault(k, np.zeros_like(p))\n            v *= self.mom\n            v += grads[k]\n            p -= self.lr * v\n\n\ndef build(params):\n    return SGD(params)\n"
+    }
+   }
+  }
+ }
+}
